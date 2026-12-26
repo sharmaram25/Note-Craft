@@ -22,31 +22,34 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.notecraft.app.data.Settings
 import com.notecraft.app.data.db.NoteKind
 import com.notecraft.app.ui.AppRoot
 import com.notecraft.app.ui.NavRequest
 import com.notecraft.app.ui.theme.NoteCraftTheme
 import com.notecraft.app.ui.theme.isAppDark
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 class MainActivity : FragmentActivity() {
 
     private val navRequests = MutableSharedFlow<NavRequest>(replay = 1, extraBufferCapacity = 8)
     private val container get() = (application as NoteCraftApp).container
-    private var settingsLoaded = false
+    /** Loaded here rather than in the UI, so the splash screen never waits on a frame it is holding back. */
+    private val settings = MutableStateFlow<Settings?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val splash = installSplashScreen()
         super.onCreate(savedInstanceState)
-        splash.setKeepOnScreenCondition { !container.ready.value || !settingsLoaded }
+        lifecycleScope.launch { container.settings.settings.collect { settings.value = it } }
+        splash.setKeepOnScreenCondition { !container.ready.value || settings.value == null }
         enableEdgeToEdge()
         if (savedInstanceState == null) handleIntent(intent)
 
         setContent {
-            val settings by container.settings.settings.collectAsStateWithLifecycle(initialValue = null)
-            val s = settings ?: return@setContent
-            settingsLoaded = true
+            val loaded by settings.collectAsStateWithLifecycle()
+            val s = loaded ?: return@setContent
             val dark = isAppDark(s)
             LaunchedEffect(dark) {
                 val style = if (dark) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)

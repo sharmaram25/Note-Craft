@@ -71,6 +71,10 @@ class BackupManager(
 
     suspend fun importBackup(uri: Uri): Result = withContext(Dispatchers.IO) {
         val tmp = File(context.cacheDir, "restore").apply { deleteRecursively(); mkdirs() }
+        try { importBackup(uri, tmp) } finally { tmp.deleteRecursively() }
+    }
+
+    private suspend fun importBackup(uri: Uri, tmp: File): Result {
         var json: JSONObject? = null
         context.contentResolver.openInputStream(uri)!!.use { input ->
             ZipInputStream(input.buffered()).use { zip ->
@@ -125,9 +129,8 @@ class BackupManager(
             val imported = store.importFile(f) ?: return@forEachObj
             db.attachments().insert(AttachmentEntity(noteId = nid, fileName = imported.fileName, width = o.optInt("width"), height = o.optInt("height")))
         }
-        tmp.deleteRecursively()
-        repo.rescheduleAll()
-        Result(nNotes, nRem)
+        repo.rescheduleAll(alertMissed = false)
+        return Result(nNotes, nRem)
     }
 
     suspend fun exportMarkdown(uri: Uri): Int = withContext(Dispatchers.IO) {

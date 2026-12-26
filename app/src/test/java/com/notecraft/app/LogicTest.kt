@@ -47,6 +47,24 @@ class NaturalDateTest {
         assertEquals(9, at(r.dueAt).hour); assertEquals(30, at(r.dueAt).minute)
     }
 
+    @Test fun everyWeekdayNeverStartsOnWeekend() {
+        val monday = LocalDateTime.of(2026, 11, 16, 9, 0)
+        // Saturday: no time, a time already past, and a time still to come today.
+        assertEquals(monday, at(NaturalDate.parse("Standup every weekday", now).dueAt))
+        assertEquals(monday.withMinute(30), at(NaturalDate.parse("Standup every weekday 9:30", now).dueAt))
+        assertEquals(monday.withHour(18), at(NaturalDate.parse("Standup weekdays at 6pm", now).dueAt))
+        // Friday, after the time has passed.
+        val friday = LocalDateTime.of(2026, 11, 13, 10, 0)
+        assertEquals(monday, at(NaturalDate.parse("Standup every weekday", friday).dueAt))
+        assertEquals(monday.withMinute(30), at(NaturalDate.parse("Standup every weekday 9:30", friday).dueAt))
+    }
+
+    @Test fun everyWeekdayKeepsWorkingDays() {
+        val thursday = LocalDateTime.of(2026, 11, 12, 10, 0)
+        assertEquals(LocalDateTime.of(2026, 11, 13, 9, 0), at(NaturalDate.parse("Standup every weekday", thursday).dueAt))
+        assertEquals(thursday.withHour(18), at(NaturalDate.parse("Standup every weekday 6pm", thursday).dueAt))
+    }
+
     @Test fun dayMonthDate() {
         val r = NaturalDate.parse("Pay rent on 1 dec", now)
         assertEquals("Pay rent", r.title)
@@ -78,6 +96,67 @@ class NaturalDateTest {
         assertEquals(Repeat.NONE, r.repeat)
     }
 
+    private fun due(text: String, from: LocalDateTime = now) = at(NaturalDate.parse(text, from).dueAt)
+
+    @Test fun dayNameWhoseTimeHasPassedMeansNextWeek() {
+        // now is Saturday 10:00
+        assertEquals(LocalDateTime.of(2026, 11, 21, 8, 0), due("Water plants every saturday 8am"))
+        assertEquals(LocalDateTime.of(2026, 11, 21, 8, 0), due("Dentist saturday 8am"))
+        assertEquals(LocalDateTime.of(2026, 11, 21, 9, 0), due("Water plants every saturday"))
+        assertEquals(LocalDateTime.of(2026, 11, 14, 18, 0), due("Water plants every saturday 6pm"))
+    }
+
+    @Test fun partOfDaySetsTheHalfOfTheClock() {
+        assertEquals(LocalDateTime.of(2026, 11, 14, 21, 0), due("Call tonight at 9"))
+        assertEquals(LocalDateTime.of(2026, 11, 14, 21, 30), due("Call tonight 9:30"))
+        assertEquals(LocalDateTime.of(2026, 11, 15, 7, 0), due("Run tomorrow morning at 7"))
+        assertEquals(LocalDateTime.of(2026, 11, 15, 20, 0), due("Call tomorrow evening at 8"))
+        assertEquals(LocalDateTime.of(2026, 11, 15, 2, 0), due("Watch the launch tonight at 2"))
+        assertEquals(LocalDateTime.of(2026, 11, 14, 17, 0), due("Leave at 5"))
+    }
+
+    @Test fun midnightIsNotEvening() = assertEquals(LocalDateTime.of(2026, 11, 14, 23, 59), due("Submit at midnight"))
+
+    @Test fun tonightTypedLateIsStillAhead() {
+        val late = LocalDateTime.of(2026, 11, 14, 21, 15)
+        assertEquals(LocalDateTime.of(2026, 11, 14, 22, 0), due("Take out trash tonight", late))
+    }
+
+    @Test fun everyPartOfDayRepeatsDaily() {
+        val r = NaturalDate.parse("Meditate every morning at 7", now)
+        assertEquals("Meditate", r.title)
+        assertEquals(Repeat.DAILY, r.repeat)
+        assertEquals(LocalDateTime.of(2026, 11, 15, 7, 0), at(r.dueAt))
+        assertEquals(LocalDateTime.of(2026, 11, 14, 20, 0), due("Read every night"))
+    }
+
+    @Test fun everyWeekendRepeatsWeekly() {
+        val r = NaturalDate.parse("Call grandma every weekend", now)
+        assertEquals("Call grandma", r.title)
+        assertEquals(Repeat.WEEKLY, r.repeat)
+        assertEquals(LocalDateTime.of(2026, 11, 14, 10, 0), at(r.dueAt))
+        assertEquals(LocalDateTime.of(2026, 11, 21, 10, 0), due("Call grandma every weekend", now.plusHours(1)))
+        assertEquals(LocalDateTime.of(2026, 11, 15, 10, 0), due("Fix bike this weekend", now.plusHours(1)))
+    }
+
+    @Test fun relativeDaysKeepTheTime() {
+        assertEquals(LocalDateTime.of(2026, 11, 17, 17, 0), due("Follow up in 3 days at 5pm"))
+        assertEquals(now.plusMinutes(30), due("Check oven in half an hour"))
+        assertEquals(now.plusHours(12), due("Check in half a day"))
+    }
+
+    @Test fun alignOnlyMovesWeekdaySeries() {
+        assertEquals(now.plusDays(2), NaturalDate.alignToRepeat(now, Repeat.WEEKDAYS))
+        assertEquals(now, NaturalDate.alignToRepeat(now, Repeat.DAILY))
+    }
+
+    @Test fun monthlyCatchUpKeepsTheDay() {
+        val zone = ZoneId.systemDefault()
+        fun ms(t: LocalDateTime) = t.atZone(zone).toInstant().toEpochMilli()
+        val next = NoteRepository.nextOccurrence(ms(LocalDateTime.of(2026, 1, 31, 9, 0)), Repeat.MONTHLY, ms(LocalDateTime.of(2026, 3, 5, 9, 0)))
+        assertEquals(LocalDateTime.of(2026, 3, 31, 9, 0), at(next))
+    }
+
     @Test fun nextOccurrenceSkipsWeekend() {
         val zone = ZoneId.systemDefault()
         val fri = LocalDateTime.of(2026, 11, 13, 9, 0).atZone(zone).toInstant().toEpochMilli()
@@ -96,6 +175,7 @@ class EditorOpsTest {
     @Test fun continuesBullets() = assertEquals("- one\n- ", typeEnter("- one").text)
     @Test fun continuesTasksUnchecked() = assertEquals("- [x] done\n- [ ] ", typeEnter("- [x] done").text)
     @Test fun incrementsNumbers() = assertEquals("1. a\n2. ", typeEnter("1. a").text)
+    @Test fun longNumberIsNotAListItem() = assertEquals("99887766554. call\n", typeEnter("99887766554. call").text)
     @Test fun keepsIndent() = assertEquals("  - a\n  - ", typeEnter("  - a").text)
     @Test fun emptyItemEndsList() {
         val r = typeEnter("- a\n- ")
@@ -176,6 +256,17 @@ class TextToolsTest {
 
     @Test fun splitPastedLines() =
         assertEquals(listOf("Milk", "Eggs", "Bread"), TextTools.splitToItems("- Milk\n• Eggs\n\n1. Bread"))
+
+    @Test fun pastedLinesKeepNumbersAndBold() =
+        assertEquals(listOf("3.5 kg rice", "-5 degrees", "**Bold**", "Milk", "Eggs"), TextTools.splitToItems("3.5 kg rice\n-5 degrees\n**Bold**\n-Milk\n- [x] Eggs"))
+
+    @Test fun linksToMatchesWholeTitle() {
+        assertTrue(TextTools.linksTo("see [[Plan]]", "plan"))
+        assertTrue(TextTools.linksTo("see [[Plan|label]]", "Plan"))
+        assertFalse(TextTools.linksTo("see [[Planning]]", "Plan"))
+    }
+
+    @Test fun invalidHtmlEntityIsLeftAlone() = assertEquals("a &#9999999; b", TextTools.htmlToMarkdown("a &#9999999; b"))
 
     @Test fun legacyHtmlToMarkdown() {
         val html = "<div><b>Hello</b> <i>world</i></div><ul><li>one</li><li>two</li></ul><ol><li>first</li></ol><h1>Big</h1>a&amp;b&nbsp;c<br>next"

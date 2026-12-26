@@ -8,6 +8,25 @@ object TextTools {
     private val wordRegex = Regex("""[\p{L}\p{N}']+""")
     private val checkboxLine = Regex("""^(\s*)[-*+]\s\[([ xX])]\s?(.*)$""")
     private val fence = Regex("""^\s*```""")
+    private val wikiLink = Regex("""\[\[([^\]|]+)(?:\|([^\]]+))?]]""")
+    // "3.5 kg", "-5°" and "**bold**" start with text, not a list marker.
+    private val pastedMarker = Regex("""^(?:[-*+•☐☑](?![\d*])|\d+[.)](?!\d))\s*(\[[ xX]]\s*)?""")
+
+    // Previews run for every card on screen, so these are compiled once.
+    private val rule = Regex("""^([-*_])\1{2,}$""")
+    private val headingMark = Regex("""^#{1,6}\s+""")
+    private val quoteMark = Regex("""^>\s?""")
+    private val bulletMark = Regex("""^[-*+]\s+""")
+    private val image = Regex("""!\[[^\]]*]\([^)]*\)""")
+    private val link = Regex("""\[([^\]]+)]\([^)]+\)""")
+    private val inlineMarks = listOf(
+        Regex("""(\*\*|__)(.+?)\1""") to "$2",
+        Regex("""(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?!\*)""") to "$1",
+        Regex("""(?<![\w_])_(?!\s)(.+?)(?<!\s)_(?![\w_])""") to "$1",
+        Regex("""~~(.+?)~~""") to "$1",
+        Regex("""==(.+?)==""") to "$1",
+        Regex("""`([^`]+)`""") to "$1",
+    )
 
     /** Hashtags found in [body], without '#', in order of first appearance, case-preserving. */
     fun hashtags(body: String): List<String> {
@@ -29,6 +48,10 @@ object TextTools {
     fun hashtagRanges(line: String): Sequence<IntRange> =
         hashtagRegex.findAll(line).filter { m -> m.groupValues[1].any { it.isLetter() } }.map { it.range }
 
+    /** Whether [body] has a [[link]] to exactly [title], with or without a |label. */
+    fun linksTo(body: String, title: String): Boolean =
+        wikiLink.findAll(body).any { it.groupValues[1].trim().equals(title.trim(), ignoreCase = true) }
+
     fun wordCount(text: String): Int = wordRegex.findAll(text).count()
 
     fun readingMinutes(words: Int): Int = maxOf(1, (words + 229) / 230)
@@ -41,14 +64,12 @@ object TextTools {
             if (sb.length > maxChars) break
             var line = raw.trim()
             if (line.isEmpty()) { if (sb.isNotEmpty() && sb.last() != '\n') sb.append('\n'); continue }
-            if (line.startsWith("```") || line.matches(Regex("""^([-*_])\1{2,}$"""))) continue
+            if (line.startsWith("```") || rule.matches(line)) continue
             val cb = checkboxLine.find(line)
             line = if (cb != null) {
                 (if (cb.groupValues[2].isBlank()) "☐ " else "☑ ") + cb.groupValues[3]
             } else {
-                line.replace(Regex("""^#{1,6}\s+"""), "")
-                    .replace(Regex("""^>\s?"""), "")
-                    .replace(Regex("""^[-*+]\s+"""), "• ")
+                line.replace(headingMark, "").replace(quoteMark, "").replace(bulletMark, "• ")
             }
             line = inlineStrip(line)
             sb.append(line).append('\n')
@@ -56,16 +77,12 @@ object TextTools {
         return sb.toString().trim().take(maxChars)
     }
 
-    fun inlineStrip(s: String): String = s
-        .replace(Regex("""!\[[^\]]*]\([^)]*\)"""), "")
-        .replace(Regex("""\[\[([^\]|]+)(?:\|([^\]]+))?]]""")) { it.groupValues[2].ifEmpty { it.groupValues[1] } }
-        .replace(Regex("""\[([^\]]+)]\([^)]+\)"""), "$1")
-        .replace(Regex("""(\*\*|__)(.+?)\1"""), "$2")
-        .replace(Regex("""(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?!\*)"""), "$1")
-        .replace(Regex("""(?<![\w_])_(?!\s)(.+?)(?<!\s)_(?![\w_])"""), "$1")
-        .replace(Regex("""~~(.+?)~~"""), "$1")
-        .replace(Regex("""==(.+?)=="""), "$1")
-        .replace(Regex("""`([^`]+)`"""), "$1")
+    fun inlineStrip(s: String): String {
+        val linksRemoved = s.replace(image, "")
+            .replace(wikiLink) { it.groupValues[2].ifEmpty { it.groupValues[1] } }
+            .replace(link, "$1")
+        return inlineMarks.fold(linksRemoved) { acc, (mark, keep) -> acc.replace(mark, keep) }
+    }
 
     // ---- Checklists ---------------------------------------------------------------------
 
@@ -108,7 +125,7 @@ object TextTools {
 
     /** Converts free text (e.g. pasted lines) into checklist item strings. */
     fun splitToItems(text: String): List<String> = text.lines()
-        .map { it.trim().replace(Regex("""^([-*+•☐☑]|\d+[.)])\s*(\[[ xX]]\s*)?"""), "").trim() }
+        .map { it.trim().replace(pastedMarker, "").trim() }
         .filter { it.isNotEmpty() }
 
     fun safeFileName(title: String, fallback: String): String {
@@ -162,6 +179,6 @@ object TextTools {
     private fun decodeEntities(s: String): String = s
         .replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">")
         .replace("&quot;", "\"").replace("&#39;", "'").replace("&apos;", "'")
-        .replace(Regex("""&#(\d+);""")) { it.groupValues[1].toIntOrNull()?.let { c -> String(Character.toChars(c)) } ?: it.value }
+        .replace(Regex("""&#(\d+);""")) { it.groupValues[1].toIntOrNull()?.takeIf(Character::isValidCodePoint)?.let { c -> String(Character.toChars(c)) } ?: it.value }
         .replace("&amp;", "&")
 }

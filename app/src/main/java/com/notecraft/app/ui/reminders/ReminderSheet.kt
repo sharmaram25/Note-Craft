@@ -115,9 +115,10 @@ fun ReminderSheet(
     val parsed = remember(text) { NaturalDate.parse(text) }
     val detected = parsed.dueAt != null || parsed.repeat != Repeat.NONE
     LaunchedEffect(parsed) {
+        // Follow the text both ways: deleting "every weekday" must also clear the repeat.
         if (!manuallyPicked) {
-            parsed.dueAt?.let { due = it }
-            if (parsed.repeat != Repeat.NONE) repeat = parsed.repeat
+            due = parsed.dueAt ?: NaturalDate.defaultDue()
+            repeat = parsed.repeat
         }
     }
     LaunchedEffect(Unit) { if (initial == null && defaultTitle.isEmpty()) focus.requestFocus() }
@@ -205,7 +206,7 @@ fun ReminderSheet(
             }
             Spacer(Modifier.height(8.dp))
             FlowRow(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                RepeatLabels.forEach { (v, l) -> Choice(l, repeat == v) { haptics.tick(); repeat = v; manuallyPicked = true } }
+                RepeatLabels.forEach { (v, l) -> Choice(l, repeat == v) { haptics.tick(); repeat = v; due = NaturalDate.alignToRepeat(due, v); manuallyPicked = true } }
             }
 
             if (!scheduler.canScheduleExact()) {
@@ -255,7 +256,7 @@ fun ReminderSheet(
                     state.selectedDateMillis?.let { ms ->
                         val d = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate()
                         val t = Instant.ofEpochMilli(due).atZone(zone).toLocalTime()
-                        due = LocalDateTime.of(d, t).atZone(zone).toInstant().toEpochMilli()
+                        due = NaturalDate.alignToRepeat(LocalDateTime.of(d, t), repeat).atZone(zone).toInstant().toEpochMilli()
                         manuallyPicked = true
                     }
                     showDate = false; showTime = true

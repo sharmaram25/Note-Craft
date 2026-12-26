@@ -28,14 +28,17 @@ class LegacyMigrator(private val context: Context, private val db: AppDatabase) 
         context.getDatabasePath("notecraft.db"),
     ).firstOrNull { it.exists() && it.length() > 0 }
 
+    /** True while there is v2 data still to import, including after a failed attempt. */
+    fun hasLegacyData() = legacyFile() != null
+
     suspend fun migrateIfPresent(): Report? {
         val src = legacyFile() ?: return null
         val work = File(context.cacheDir, "legacy-import").apply { deleteRecursively(); mkdirs() }
-        val copy = File(work, "legacy.db")
-        src.copyTo(copy, overwrite = true)
-        listOf("-wal", "-shm").forEach { s -> File(src.path + s).takeIf { it.exists() }?.copyTo(File(copy.path + s), overwrite = true) }
 
         val report = runCatching {
+            val copy = File(work, "legacy.db")
+            src.copyTo(copy, overwrite = true)
+            listOf("-wal", "-shm").forEach { s -> File(src.path + s).takeIf { it.exists() }?.copyTo(File(copy.path + s), overwrite = true) }
             val legacy = SQLiteDatabase.openDatabase(copy.path, null, SQLiteDatabase.OPEN_READWRITE)
             try { import(legacy) } finally { legacy.close() }
         }.onFailure { Log.e("NoteCraft", "Legacy import failed", it) }.getOrNull()

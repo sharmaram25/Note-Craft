@@ -35,10 +35,11 @@ class ReminderScheduler(private val context: Context) : ReminderScheduling {
 
     fun canScheduleExact(): Boolean = Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()
 
+    /** Sets or replaces the reminder's alarm. A pending snooze is separate and stays until [cancel]. */
     override fun schedule(reminder: ReminderEntity) {
-        cancel(reminder.id)
-        if (reminder.done || reminder.dueAt <= System.currentTimeMillis()) return
-        setAlarm(reminder.dueAt, firePending(reminder.id, snoozeOnly = false))
+        val pi = firePending(reminder.id, snoozeOnly = false)
+        if (reminder.done || reminder.dueAt <= System.currentTimeMillis()) am.cancel(pi)
+        else setAlarm(reminder.dueAt, pi)
     }
 
     /** One-off re-alert used when snoozing a repeating reminder, leaving the series untouched. */
@@ -89,14 +90,8 @@ class ReminderReceiver : BroadcastReceiver() {
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
                 when (intent.action) {
-                    ACTION_FIRE -> {
-                        val r = repo.getReminder(id)
-                        if (r != null && !r.done) {
-                            post(context, r)
-                            repo.onReminderFired(id)
-                        }
-                    }
-                    ACTION_FIRE_SNOOZE -> repo.getReminder(id)?.let { post(context, it) }
+                    ACTION_FIRE -> repo.onReminderFired(id)?.let { post(context, it) }
+                    ACTION_FIRE_SNOOZE -> repo.getReminder(id)?.takeIf { !it.done }?.let { post(context, it) }
                     ACTION_DONE -> {
                         NotificationManagerCompat.from(context).cancel(notificationId(id))
                         val r = repo.getReminder(id)
@@ -174,10 +169,14 @@ class ReminderReceiver : BroadcastReceiver() {
 /** Re-arms alarms after reboot, app update, or when exact-alarm permission is granted. */
 class RescheduleReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        val afterBoot = intent.action == Intent.ACTION_BOOT_COMPLETED
+        // Exported, so ignore anything but the system broadcasts we registered for.
+        if (!afterBoot && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED &&
+            intent.action != AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED) return
         val app = context.applicationContext as NoteCraftApp
         val pending = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            try { app.container.repository.rescheduleAll() } finally { pending.finish() }
+            try { app.container.repository.rescheduleAll(afterBoot = afterBoot) } finally { pending.finish() }
         }
     }
 }

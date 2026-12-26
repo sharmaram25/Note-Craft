@@ -56,8 +56,10 @@ class AppContainer(app: Application) {
         appScope.launch(Dispatchers.IO) {
             val s = settings.current()
             if (!s.legacyMigrated) {
-                val report = LegacyMigrator(app, db).migrateIfPresent()
-                settings.setLegacyMigrated()
+                val migrator = LegacyMigrator(app, db)
+                val report = migrator.migrateIfPresent()
+                // If the import failed the old data is still there: try again on the next launch.
+                if (report != null || !migrator.hasLegacyData()) settings.setLegacyMigrated()
                 if (report != null) settings.setOnboarded()
             }
             if (!settings.current().onboarded) {

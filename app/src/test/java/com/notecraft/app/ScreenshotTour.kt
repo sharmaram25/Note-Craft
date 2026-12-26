@@ -1,7 +1,9 @@
 package com.notecraft.app
 
 import android.graphics.Bitmap
-import android.graphics.Canvas
+import android.os.Handler
+import android.os.Looper
+import android.view.PixelCopy
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -14,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -46,14 +49,18 @@ abstract class TourBase {
 
     protected fun shot(name: String) {
         settle()
-        val view = compose.activity.window.decorView
-        val bmp = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
-        view.draw(Canvas(bmp))
+        val window = compose.activity.window
+        val bmp = Bitmap.createBitmap(window.decorView.width, window.decorView.height, Bitmap.Config.ARGB_8888)
+        var result = -1
+        PixelCopy.request(window, bmp, { result = it }, Handler(Looper.getMainLooper()))
+        ShadowLooper.idleMainLooper()
+        assertEquals("screenshot $name", PixelCopy.SUCCESS, result)
         val dir = File("build/screenshots").apply { mkdirs() }
         File(dir, "$prefix-$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
     protected fun waitText(text: String) = compose.waitUntil(15_000) {
+        compose.mainClock.advanceTimeByFrame() // The clock is manual here; without this, transitions never finish.
         ShadowLooper.idleMainLooper()
         compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
     }
@@ -96,6 +103,9 @@ class LightTour : TourBase() {
         shot("09-reminder-quickadd")
         compose.onNodeWithContentDescription("Add").performClick()
         settle()
+        compose.onNode(hasSetTextAction()).performTextInput("Standup every weekday")
+        settle()
+        compose.onNodeWithContentDescription("Add").performClick()
         shot("10-reminders")
 
         compose.onNodeWithContentDescription("Notes").performClick()
@@ -115,7 +125,7 @@ class LightTour : TourBase() {
     }
 }
 
-@Config(qualifiers = "w400dp-h880dp-xxhdpi-night")
+@Config(qualifiers = "w400dp-h880dp-night-xxhdpi")
 class DarkTour : TourBase() {
     override val prefix = "dark"
 

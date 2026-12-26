@@ -2,6 +2,7 @@ package com.notecraft.app.domain
 
 import com.notecraft.app.data.db.Repeat
 import java.time.DayOfWeek
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -16,6 +17,22 @@ object NaturalDate {
 
     data class Result(val title: String, val dueAt: Long?, val repeat: Int)
 
+    private enum class DayPart(val defaultTime: LocalTime) {
+        MORNING(LocalTime.of(9, 0)), NOON(LocalTime.NOON), AFTERNOON(LocalTime.of(14, 0)),
+        EVENING(LocalTime.of(18, 0)), NIGHT(LocalTime.of(20, 0)), MIDNIGHT(LocalTime.of(23, 59));
+
+        companion object {
+            fun of(s: String) = when {
+                "midnight" in s -> MIDNIGHT
+                "night" in s -> NIGHT
+                "evening" in s -> EVENING
+                "afternoon" in s -> AFTERNOON
+                "morning" in s -> MORNING
+                else -> NOON
+            }
+        }
+    }
+
     private val months = listOf("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
     private val monthPattern = "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
     private val dayNames = mapOf(
@@ -27,7 +44,7 @@ object NaturalDate {
     private fun rx(p: String) = Regex(p, RegexOption.IGNORE_CASE)
 
     private val rRelative = rx("""\bin\s+(\d{1,3}|an?|one|two|three|half an?)\s*(minutes?|mins?|m|hours?|hrs?|h|days?|d|weeks?|w)\b""")
-    private val rEvery = rx("""\b(?:every\s+(day|weekday|week|month|year|$dayPattern)|(daily|weekdays|weekly|monthly|yearly|annually))\b""")
+    private val rEvery = rx("""\b(?:every\s+(day|weekday|weekend|week|month|year|morning|afternoon|evening|night|$dayPattern)|(daily|weekdays|weekly|monthly|yearly|annually))\b""")
     private val rTime = rx("""\b(?:at\s+)?(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)\b|\bat\s+(\d{1,2})(?:[:.](\d{2}))?\b|\b(\d{1,2})[:.](\d{2})\b""")
     private val rPartOfDay = rx("""\b(tonight|this evening|this morning|this afternoon|(?:in the\s+)?morning|(?:in the\s+)?afternoon|(?:in the\s+)?evening|noon|midday|midnight)\b""")
     private val rDayWord = rx("""\b(today|tomorrow|tmrw|tmr|day after tomorrow|next week|next month|this weekend|weekend)\b""")
@@ -42,6 +59,11 @@ object NaturalDate {
         var time: LocalTime? = null
         var repeat = Repeat.NONE
         var relative: LocalDateTime? = null
+        var relativeIsDays = false // "in 3 days" can still take a time of day; "in 20 min" can't.
+        var namedDay = false // The date came from a day name, so "past" means "next week".
+        var weekend = false
+        var dayPart: DayPart? = null
+        var thisPart = false // "tonight", "this evening", ...
 
         fun consume(m: MatchResult) {
             text = text.substring(0, m.range.first) + " " + text.substring(m.range.last + 1)
@@ -51,18 +73,20 @@ object NaturalDate {
             val nRaw = m.groupValues[1].lowercase()
             val unit = m.groupValues[2].lowercase()
             val n: Long = when {
-                nRaw.startsWith("half") -> -1
                 nRaw == "a" || nRaw == "an" || nRaw == "one" -> 1
                 nRaw == "two" -> 2
                 nRaw == "three" -> 3
                 else -> nRaw.toLongOrNull() ?: 1
             }
-            relative = when {
-                unit.startsWith("m") -> now.plusMinutes(n)
-                unit.startsWith("h") -> if (n == -1L) now.plusMinutes(30) else now.plusHours(n)
-                unit.startsWith("d") -> now.plusDays(n)
-                else -> now.plusWeeks(n)
+            val unitMinutes = when {
+                unit.startsWith("m") -> 1L
+                unit.startsWith("h") -> 60L
+                unit.startsWith("d") -> 24 * 60L
+                else -> 7 * 24 * 60L
             }
+            val half = nRaw.startsWith("half")
+            relative = if (half) now.plusSeconds(unitMinutes * 30) else now.plusMinutes(n * unitMinutes)
+            relativeIsDays = !half && unitMinutes >= 24 * 60
             consume(m)
         }
 
@@ -74,11 +98,24 @@ object NaturalDate {
                 v == "week" || v == "weekly" -> Repeat.WEEKLY
                 v == "month" || v == "monthly" -> Repeat.MONTHLY
                 v == "year" || v == "yearly" || v == "annually" -> Repeat.YEARLY
+                v == "morning" || v == "afternoon" || v == "evening" || v == "night" -> { dayPart = DayPart.of(v); Repeat.DAILY }
+                v == "weekend" -> {
+                    date = now.toLocalDate().with(TemporalAdjusters.nextOrSame(DayOfWeek.SATURDAY)); namedDay = true; weekend = true
+                    Repeat.WEEKLY
+                }
                 else -> {
-                    dayNames[v.take(3)]?.let { dow -> date = now.toLocalDate().with(TemporalAdjusters.nextOrSame(dow)) }
+                    dayNames[v.take(3)]?.let { dow -> date = now.toLocalDate().with(TemporalAdjusters.nextOrSame(dow)); namedDay = true }
                     Repeat.WEEKLY
                 }
             }
+            consume(m)
+        }
+
+        // Read before the time, so "tonight at 9" is 21:00 and "every morning at 7" is 07:00.
+        if (dayPart == null) rPartOfDay.find(text)?.let { m ->
+            val v = m.groupValues[1].lowercase()
+            dayPart = DayPart.of(v)
+            if (v.startsWith("this") || v == "tonight") { thisPart = true; date = date ?: now.toLocalDate() }
             consume(m)
         }
 
@@ -91,29 +128,15 @@ object NaturalDate {
                 if (h == 12) h = 0
                 if (pm) h += 12
             } else if (g[4].isNotEmpty()) {
-                h = g[4].toInt(); min = g[5].toIntOrNull() ?: 0
-                // "at 5" with no am/pm: assume the next sensible occurrence (5 -> 17:00 if it's afternoon-ish)
-                if (h in 1..7) h += 12
+                h = resolveHour(g[4].toInt(), dayPart, preferAfternoon = true); min = g[5].toIntOrNull() ?: 0
             } else {
-                h = g[6].toInt(); min = g[7].toInt()
+                h = resolveHour(g[6].toInt(), dayPart, preferAfternoon = false); min = g[7].toInt()
             }
             if (h in 0..23 && min in 0..59) { time = LocalTime.of(h, min); consume(m) }
         }
 
-        rPartOfDay.find(text)?.let { m ->
-            val v = m.groupValues[1].lowercase()
-            val t = when {
-                "night" in v -> LocalTime.of(20, 0)
-                "evening" in v -> LocalTime.of(18, 0)
-                "afternoon" in v -> LocalTime.of(14, 0)
-                "morning" in v -> LocalTime.of(9, 0)
-                "midnight" in v -> LocalTime.of(23, 59)
-                else -> LocalTime.NOON
-            }
-            if (time == null) time = t
-            if (v.startsWith("this") || v == "tonight") date = date ?: now.toLocalDate()
-            consume(m)
-        }
+        val explicitTime = time != null
+        if (time == null) time = dayPart?.defaultTime
 
         rDayWord.find(text)?.let { m ->
             val v = m.groupValues[1].lowercase()
@@ -126,9 +149,10 @@ object NaturalDate {
                 "next month" -> today.plusMonths(1).withDayOfMonth(1)
                 else -> today.with(TemporalAdjusters.nextOrSame(DayOfWeek.SATURDAY))
             }
-            if (v.contains("weekend") && time == null) time = LocalTime.of(10, 0)
+            if (v.contains("weekend")) weekend = true
             consume(m)
         }
+        if (weekend && time == null) time = LocalTime.of(10, 0)
 
         if (date == null) rDateDm.find(text)?.let { m ->
             date = buildDate(m.groupValues[1].toInt(), monthIndex(m.groupValues[2]), null, now.toLocalDate()); if (date != null) consume(m)
@@ -150,6 +174,7 @@ object NaturalDate {
                 val today = now.toLocalDate()
                 date = if (isNext) today.with(TemporalAdjusters.next(dow))
                 else today.with(TemporalAdjusters.nextOrSame(dow))
+                namedDay = true
                 consume(m)
             }
         }
@@ -160,22 +185,54 @@ object NaturalDate {
             .trim().replaceFirstChar { it.uppercase() }
 
         val due: LocalDateTime? = when {
-            relative != null -> relative
+            relative != null -> if (relativeIsDays && time != null) relative.toLocalDate().atTime(time) else relative
             date != null || time != null -> {
-                var dt = LocalDateTime.of(date ?: now.toLocalDate(), time ?: LocalTime.of(9, 0))
-                if (dt.isBefore(now)) {
-                    dt = if (date == null) dt.plusDays(1)
-                    else if (dt.toLocalDate() == now.toLocalDate() && time == null) now.plusHours(1).withMinute(0)
-                    else if (date!!.isBefore(now.toLocalDate()) && date!!.year == now.year && repeat == Repeat.NONE) dt.plusYears(1)
-                    else dt
+                val today = now.toLocalDate()
+                val day = date
+                val dt = LocalDateTime.of(day ?: today, time ?: LocalTime.of(9, 0))
+                when {
+                    !dt.isBefore(now) -> dt
+                    day == null -> dt.plusDays(1)
+                    weekend && repeat == Repeat.NONE -> dt.plusDays(1) // Saturday's slot has gone; Sunday is still the weekend.
+                    namedDay && (time != null || repeat != Repeat.NONE) -> dt.plusWeeks(1)
+                    day == today && dayPart == DayPart.NIGHT && dt.hour < 5 -> dt.plusDays(1) // "tonight at 2" is after midnight.
+                    day == today && (time == null || (thisPart && !explicitTime)) -> now.plusHours(1).withMinute(0).withSecond(0).withNano(0)
+                    day.isBefore(today) && day.year == now.year && repeat == Repeat.NONE -> dt.plusYears(1)
+                    else -> dt
                 }
-                dt
             }
             repeat != Repeat.NONE -> LocalDateTime.of(now.toLocalDate().plusDays(1), LocalTime.of(9, 0))
             else -> null
         }
-        val millis = due?.atZone(ZoneId.systemDefault())?.toInstant()?.toEpochMilli()
+        val millis = due?.let { alignToRepeat(it, repeat) }?.atZone(ZoneId.systemDefault())?.toInstant()?.toEpochMilli()
         return Result(title, millis, repeat)
+    }
+
+    /** A weekday series must also *start* on a weekday, so weekend dates move to Monday. */
+    fun alignToRepeat(at: LocalDateTime, repeat: Int): LocalDateTime {
+        if (repeat != Repeat.WEEKDAYS) return at
+        return when (at.dayOfWeek) {
+            DayOfWeek.SATURDAY -> at.plusDays(2)
+            DayOfWeek.SUNDAY -> at.plusDays(1)
+            else -> at
+        }
+    }
+
+    fun alignToRepeat(at: Long, repeat: Int): Long {
+        val zone = ZoneId.systemDefault()
+        return alignToRepeat(LocalDateTime.ofInstant(Instant.ofEpochMilli(at), zone), repeat).atZone(zone).toInstant().toEpochMilli()
+    }
+
+    /** Works out a 12-hour clock hour typed without am/pm, using the part of day if one was given. */
+    private fun resolveHour(h: Int, part: DayPart?, preferAfternoon: Boolean): Int {
+        val afternoon = when (part) {
+            DayPart.MORNING -> false
+            DayPart.AFTERNOON, DayPart.EVENING -> h in 1..11
+            DayPart.NIGHT -> h in 5..11
+            // "at 5" on its own: assume the next sensible occurrence (17:00).
+            else -> preferAfternoon && h in 1..7
+        }
+        return if (afternoon) h + 12 else h
     }
 
     private fun monthIndex(s: String) = months.indexOf(s.lowercase().take(3)) + 1

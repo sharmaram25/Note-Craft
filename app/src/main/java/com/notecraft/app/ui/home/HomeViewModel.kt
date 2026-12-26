@@ -46,8 +46,10 @@ class HomeViewModel(private val c: AppContainer, val kind: Int) : ViewModel() {
         tag,
     ) { cards, tags, s, t ->
         val layout = if (kind == NoteKind.NOTE) s.notesLayout else s.listsLayout
-        val filtered = if (t == null) cards else cards.filter { m ->
-            TextTools.hashtags(m.note.body).any { it.equals(t, true) || it.startsWith("$t/", true) }
+        // Once a tag's last note is gone its chip goes too, so stop filtering by it.
+        val active = t?.takeIf { tg -> tags.any { it.tag.equals(tg, true) } }
+        val filtered = if (active == null) cards else cards.filter { m ->
+            TextTools.hashtags(m.note.body).any { it.equals(active, true) || it.startsWith("$active/", true) }
         }
         val sorted = when (s.sort) {
             SortBy.CREATED -> filtered.sortedByDescending { it.note.createdAt }
@@ -55,7 +57,7 @@ class HomeViewModel(private val c: AppContainer, val kind: Int) : ViewModel() {
             else -> filtered.sortedByDescending { it.note.updatedAt }
         }
         val (pinned, others) = sorted.partition { it.note.pinned }
-        HomeState(true, pinned, others, tags, t?.takeIf { tg -> tags.any { it.tag.equals(tg, true) } }, layout, s.sort, cards.size)
+        HomeState(true, pinned, others, tags, active, layout, s.sort, cards.size)
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeState())
 
     fun selectTag(t: String?) { tag.value = if (tag.value.equals(t, true)) null else t }

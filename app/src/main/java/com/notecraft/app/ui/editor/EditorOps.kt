@@ -38,7 +38,8 @@ object EditorOps {
         }
         val next = when {
             marker.contains('[') -> "${marker.first()} [ ] "
-            m.groupValues[3].isNotEmpty() -> "${m.groupValues[3].toInt() + 1}${m.groupValues[4]} "
+            // A long number, such as a phone number, isn't a list index.
+            m.groupValues[3].isNotEmpty() -> "${(m.groupValues[3].toIntOrNull()?.takeIf { it < Int.MAX_VALUE } ?: return new) + 1}${m.groupValues[4]} "
             marker.startsWith(">") -> "> "
             else -> marker
         }

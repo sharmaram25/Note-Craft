@@ -12,13 +12,15 @@ import com.notecraft.app.data.db.ReminderEntity
 import com.notecraft.app.data.db.Repeat
 import com.notecraft.app.data.db.RevisionEntity
 import com.notecraft.app.data.db.SearchHit
+import com.notecraft.app.domain.NaturalDate
 import com.notecraft.app.domain.TextTools
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -45,6 +47,9 @@ class NoteRepository(
     private val revisions = db.revisions()
     private val activity = db.activity()
 
+    /** Alarms, the UI and app start-up all read, change and re-arm reminders; do it one at a time. */
+    private val reminderMutex = Mutex()
+
     // ---- Queries --------------------------------------------------------------------------
 
     fun cards(kind: Int): Flow<List<NoteWithMeta>> = notes.observeCards(kind)
@@ -69,14 +74,16 @@ class NoteRepository(
     suspend fun search(raw: String): List<SearchHit> {
         val tokens = raw.trim().split(Regex("""\s+""")).map { it.replace(Regex("""["*^():]"""), "") }.filter { it.isNotBlank() }
         if (tokens.isEmpty()) return emptyList()
-        val match = tokens.map { it.trimStart('#') }.filter { it.isNotBlank() }.joinToString(" ") { "\"$it*\"" }
+        // Punctuation-only words ("-", "&") have nothing to match and would empty the whole result.
+        val match = tokens.map { it.trimStart('#') }.filter { t -> t.any { it.isLetterOrDigit() } }.joinToString(" ") { "\"$it*\"" }
         if (match.isBlank()) return emptyList()
         return runCatching { notes.search(match, HL_START, HL_END) }.getOrElse { emptyList() }
     }
 
     suspend fun findByTitle(title: String) = notes.findByTitle(title.trim())
     suspend fun backlinks(note: NoteEntity): List<NoteEntity> =
-        if (note.title.isBlank()) emptyList() else notes.backlinks("[[${note.title.trim()}", note.id)
+        if (note.title.isBlank()) emptyList()
+        else notes.backlinks("[[${note.title.trim()}", note.id).filter { TextTools.linksTo(it.body, note.title) }
 
     // ---- Notes ----------------------------------------------------------------------------
 
@@ -107,7 +114,7 @@ class NoteRepository(
 
     suspend fun restore(ids: List<Long>) {
         notes.restore(ids)
-        reminders.forNotes(ids).filter { !it.done }.forEach { scheduler.schedule(it) }
+        reminderMutex.withLock { reminders.forNotes(ids).filter { !it.done }.forEach { arm(it) } }
         onChanged()
     }
 
@@ -123,22 +130,32 @@ class NoteRepository(
     suspend fun purgeExpiredTrash() = deleteForever(notes.expiredTrash(System.currentTimeMillis() - TimeUnit.DAYS.toMillis(TRASH_DAYS)))
     suspend fun emptyTrash() = deleteForever(notes.allTrashed())
 
-    /** Deletes a note silently if the user left it completely empty. */
+    /** Deletes a note silently if the user left it completely empty (a pending reminder counts as content). */
     suspend fun deleteIfEmpty(id: Long): Boolean {
         val n = notes.get(id) ?: return false
         val empty = n.title.isBlank() && n.body.isBlank() &&
-            attachments.forNotes(listOf(id)).isEmpty() && items.get(id).all { it.text.isBlank() }
+            attachments.forNotes(listOf(id)).isEmpty() && items.get(id).all { it.text.isBlank() } &&
+            reminders.forNotes(listOf(id)).none { !it.done }
         if (empty) deleteForever(listOf(id))
         return empty
     }
 
-    suspend fun duplicate(id: Long): Long? = db.withTransaction {
+    suspend fun duplicate(id: Long): Long? {
+        val images = attachments.forNotes(listOf(id)).mapNotNull { attachmentsStore.importFile(attachmentsStore.file(it.fileName)) }
+        val newId = duplicate(id, images)
+        if (newId == null) images.forEach { attachmentsStore.delete(it.fileName) }
+        onChanged()
+        return newId
+    }
+
+    private suspend fun duplicate(id: Long, images: List<AttachmentStore.Imported>): Long? = db.withTransaction {
         val n = notes.get(id) ?: return@withTransaction null
         val now = System.currentTimeMillis()
         val newId = notes.insert(n.copy(id = 0, title = if (n.title.isBlank()) "" else "${n.title} (copy)", pinned = false, createdAt = now, updatedAt = now))
         if (n.isList) items.insertAll(items.get(id).map { it.copy(id = 0, noteId = newId) })
+        images.forEach { attachments.insert(AttachmentEntity(noteId = newId, fileName = it.fileName, width = it.width, height = it.height)) }
         newId
-    }.also { onChanged() }
+    }
 
     suspend fun convertToList(id: Long) = db.withTransaction {
         val n = notes.get(id) ?: return@withTransaction
@@ -184,67 +201,108 @@ class NoteRepository(
 
     suspend fun addReminder(title: String, dueAt: Long, repeat: Int, noteId: Long?): Long {
         val r = ReminderEntity(title = title, dueAt = dueAt, repeat = repeat, noteId = noteId)
-        val id = reminders.insert(r)
-        scheduler.schedule(r.copy(id = id))
+        val id = reminderMutex.withLock { reminders.insert(r).also { arm(r.copy(id = it)) } }
         onChanged()
         return id
     }
 
     suspend fun updateReminder(r: ReminderEntity) {
-        reminders.update(r)
-        if (r.done) scheduler.cancel(r.id) else scheduler.schedule(r)
+        reminderMutex.withLock { save(r) }
         onChanged()
     }
 
     suspend fun deleteReminder(r: ReminderEntity) {
-        scheduler.cancel(r.id)
-        reminders.delete(r)
+        reminderMutex.withLock {
+            scheduler.cancel(r.id)
+            reminders.delete(r)
+        }
         onChanged()
     }
 
     suspend fun restoreReminder(r: ReminderEntity) {
-        val id = reminders.insert(r.copy(id = 0))
-        if (!r.done) scheduler.schedule(r.copy(id = id))
+        reminderMutex.withLock {
+            val id = reminders.insert(r.copy(id = 0))
+            if (!r.done) arm(r.copy(id = id))
+        }
         onChanged()
     }
 
     /** Marks done; repeating reminders roll forward to their next occurrence instead. */
-    suspend fun completeReminder(id: Long) {
-        val r = reminders.get(id) ?: return
-        if (r.repeat != Repeat.NONE) {
-            val next = nextOccurrence(r.dueAt, r.repeat, maxOf(System.currentTimeMillis(), r.dueAt))
-            updateReminder(r.copy(dueAt = next))
-        } else {
-            updateReminder(r.copy(done = true, doneAt = System.currentTimeMillis()))
-        }
+    suspend fun completeReminder(id: Long) = change(id) { r ->
+        val now = System.currentTimeMillis()
+        if (r.repeat != Repeat.NONE) r.copy(dueAt = nextOccurrence(r.dueAt, r.repeat, maxOf(now, r.dueAt)))
+        else r.copy(done = true, doneAt = now)
     }
 
-    suspend fun reopenReminder(id: Long) {
-        val r = reminders.get(id) ?: return
-        val due = if (r.dueAt < System.currentTimeMillis()) com.notecraft.app.domain.NaturalDate.defaultDue() else r.dueAt
-        updateReminder(r.copy(done = false, doneAt = null, dueAt = due))
+    suspend fun reopenReminder(id: Long) = change(id) { r ->
+        val due = if (r.dueAt < System.currentTimeMillis()) NaturalDate.defaultDue() else r.dueAt
+        r.copy(done = false, doneAt = null, dueAt = due)
     }
 
-    suspend fun snoozeReminder(id: Long, minutes: Long) {
-        val r = reminders.get(id) ?: return
-        updateReminder(r.copy(dueAt = System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(minutes), done = false))
+    suspend fun snoozeReminder(id: Long, minutes: Long) = change(id) { r ->
+        r.copy(dueAt = System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(minutes), done = false)
     }
 
-    /** Called when an alarm fires. Repeating reminders schedule their next occurrence. */
+    private suspend fun change(id: Long, transform: (ReminderEntity) -> ReminderEntity) {
+        reminderMutex.withLock { save(transform(reminders.get(id) ?: return)) }
+        onChanged()
+    }
+
+    /** Stores a user's change and re-arms it, dropping any alarm or snooze set for the old version. */
+    private suspend fun save(r: ReminderEntity) {
+        scheduler.cancel(r.id)
+        reminders.update(r)
+        if (!r.done) arm(r)
+    }
+
+    /**
+     * Sets the next alarm. A repeating reminder whose time has passed first moves to its next
+     * occurrence: only a firing alarm rolls it forward, so otherwise it would never ring again.
+     */
+    private suspend fun arm(r: ReminderEntity) {
+        val now = System.currentTimeMillis()
+        if (r.repeat == Repeat.NONE || r.dueAt > now) { scheduler.schedule(r); return }
+        val next = r.copy(dueAt = nextOccurrence(r.dueAt, r.repeat, now))
+        reminders.update(next)
+        scheduler.schedule(next)
+    }
+
+    /**
+     * Called when an alarm fires. Returns the reminder to show, or null if there is nothing due
+     * (deleted, done, or this occurrence was already handled). Repeating reminders move on.
+     */
     suspend fun onReminderFired(id: Long): ReminderEntity? {
-        val r = reminders.get(id) ?: return null
-        if (r.repeat != Repeat.NONE) {
-            val next = nextOccurrence(r.dueAt, r.repeat, System.currentTimeMillis())
-            updateReminder(r.copy(dueAt = next))
+        val fired = reminderMutex.withLock {
+            val r = reminders.get(id)?.takeIf { !it.done } ?: return null
+            arm(r)
+            r.takeIf { it.dueAt <= System.currentTimeMillis() }
         }
-        return r
+        onChanged()
+        return fired
     }
 
     suspend fun clearCompletedReminders() { reminders.clearCompleted(); onChanged() }
 
-    suspend fun rescheduleAll() {
+    /**
+     * Re-arms every pending reminder. Ones missed in the last day ring straight away if [alertMissed]:
+     * a repeating reminder still in the past has never rung. One-off reminders may already have been
+     * seen, so they only ring again [afterBoot], when their notification is gone anyway.
+     */
+    suspend fun rescheduleAll(alertMissed: Boolean = true, afterBoot: Boolean = false) {
         val trashedIds = notes.allTrashed().toSet()
-        reminders.pending().filter { it.noteId == null || it.noteId !in trashedIds }.forEach { scheduler.schedule(it) }
+        reminderMutex.withLock {
+            val now = System.currentTimeMillis()
+            for (r in reminders.pending()) {
+                if (r.noteId != null && r.noteId in trashedIds) continue
+                val repeats = r.repeat != Repeat.NONE
+                when {
+                    r.dueAt > now -> scheduler.schedule(r)
+                    alertMissed && (repeats || afterBoot) && now - r.dueAt < MISSED_WINDOW_MS -> scheduler.schedule(r.copy(dueAt = now + 1_000))
+                    repeats -> arm(r)
+                }
+            }
+        }
+        onChanged()
     }
 
     // ---- Attachments ----------------------------------------------------------------------
@@ -254,7 +312,7 @@ class NoteRepository(
     suspend fun addAttachment(noteId: Long, uri: Uri): Boolean {
         val imported = attachmentsStore.import(uri) ?: return false
         attachments.insert(AttachmentEntity(noteId = noteId, fileName = imported.fileName, width = imported.width, height = imported.height))
-        notes.get(noteId)?.let { notes.update(it.copy(updatedAt = System.currentTimeMillis())) }
+        notes.touch(noteId, System.currentTimeMillis())
         onChanged()
         return true
     }
@@ -286,26 +344,25 @@ class NoteRepository(
         const val HL_END = "\u0002"
         const val TRASH_DAYS = 30L
         const val MAX_REVISIONS = 30
+        val MISSED_WINDOW_MS = TimeUnit.DAYS.toMillis(1)
 
         fun nextOccurrence(from: Long, repeat: Int, after: Long): Long {
             val zone = ZoneId.systemDefault()
-            var dt = LocalDateTime.ofInstant(Instant.ofEpochMilli(from), zone)
-            var guard = 0
+            val start = LocalDateTime.ofInstant(Instant.ofEpochMilli(from), zone)
+            var dt = start
+            var n = 0L
             do {
+                n++
+                // Count from the start each time: stepping month by month would turn the 31st into the 28th.
                 dt = when (repeat) {
-                    Repeat.DAILY -> dt.plusDays(1)
-                    Repeat.WEEKDAYS -> {
-                        var n = dt.plusDays(1)
-                        while (n.dayOfWeek == DayOfWeek.SATURDAY || n.dayOfWeek == DayOfWeek.SUNDAY) n = n.plusDays(1)
-                        n
-                    }
-                    Repeat.WEEKLY -> dt.plusWeeks(1)
-                    Repeat.MONTHLY -> dt.plusMonths(1)
-                    Repeat.YEARLY -> dt.plusYears(1)
+                    Repeat.DAILY -> start.plusDays(n)
+                    Repeat.WEEKDAYS -> NaturalDate.alignToRepeat(dt.plusDays(1), repeat)
+                    Repeat.WEEKLY -> start.plusWeeks(n)
+                    Repeat.MONTHLY -> start.plusMonths(n)
+                    Repeat.YEARLY -> start.plusYears(n)
                     else -> return from
                 }
-                guard++
-            } while (dt.atZone(zone).toInstant().toEpochMilli() <= after && guard < 5000)
+            } while (dt.atZone(zone).toInstant().toEpochMilli() <= after && n < 5000)
             return dt.atZone(zone).toInstant().toEpochMilli()
         }
     }

@@ -23,8 +23,8 @@ android {
         applicationId = "com.notecraft.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 30000
-        versionName = "3.0.0"
+        versionCode = 30001
+        versionName = "3.0.1"
         vectorDrawables.useSupportLibrary = true
     }
 
@@ -95,7 +95,13 @@ android {
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
-            all { it.maxHeapSize = "3g" }
+            all {
+                it.maxHeapSize = "3g"
+                // The app's settings live in a process-wide DataStore, so each test class needs its own process.
+                it.setForkEvery(1)
+                // Shared-element transitions can only be drawn with hardware rendering.
+                it.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
+            }
         }
     }
     dependenciesInfo {

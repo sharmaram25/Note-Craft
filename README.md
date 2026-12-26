@@ -4,7 +4,7 @@
 
 <br/>
 
-[![Version](https://img.shields.io/badge/version-3.0.0-2F6BEA?style=for-the-badge)](#-download)
+[![Version](https://img.shields.io/badge/version-3.0.1-2F6BEA?style=for-the-badge)](#-download)
 [![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white)](#-download)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.1-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)](#-under-the-hood)
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack_Compose-Material_3-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white)](#-under-the-hood)
@@ -39,7 +39,7 @@
 <tr>
 <td>
 
-**[⬇️ NoteCraft-v3.0.0.apk](./NoteCraft-v3.0.0.apk)** (3.4 MB, works on any Android 8.0+ device)
+**[⬇️ Download NoteCraft.apk](https://github.com/sharmaram25/Note-Craft/releases/latest/download/NoteCraft.apk)** (3.4 MB, works on any Android 8.0+ device)
 
 Already using NoteCraft 2.x? Install v3 over it. Your notes, lists and reminders come with you automatically ([details](#-upgrading-from-v2)).
 
@@ -134,11 +134,12 @@ Already using NoteCraft 2.x? Install v3 over it. Your notes, lists and reminders
 | You type | NoteCraft schedules |
 |---|---|
 | `Call mom tomorrow at 6pm` | **Call mom** · tomorrow, 6:00 PM |
-| `Standup every weekday 9:30` | **Standup** · 9:30 AM, repeats on weekdays |
+| `Standup every weekday 9:30` | **Standup** · next working day, 9:30 AM, repeats on weekdays |
 | `Pay rent on 1 dec` | **Pay rent** · 1 Dec, 9:00 AM |
 | `Stretch in 20 min` | **Stretch** · 20 minutes from now |
 | `Water the plants every sunday 8am` | **Water the plants** · Sundays, 8:00 AM, weekly |
 | `Take out the trash tonight` | **Take out the trash** · today, 8:00 PM |
+| `Meditate every morning at 7` | **Meditate** · 7:00 AM, repeats daily |
 
 <details>
 <summary><b>📝 Markdown cheat sheet</b></summary>
@@ -181,7 +182,7 @@ NoteCraft 3 is a **ground-up native rewrite** of the original React Native app.
 
 v3 uses the same package name as v2.1.1 and, in this build, the same signing key, so Android treats it as an **update**:
 
-1. Install `NoteCraft-v3.0.0.apk` over the old app.
+1. Install [`NoteCraft.apk`](https://github.com/sharmaram25/Note-Craft/releases/latest/download/NoteCraft.apk) over the old app.
 2. Open it. On first launch NoteCraft imports your old data:
    - **notes**: rich text is converted to Markdown, and old colour tags become note colours plus `#tags`
    - **checklists** and all of their items

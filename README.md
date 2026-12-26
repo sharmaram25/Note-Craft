@@ -4,7 +4,7 @@
 
 <br/>
 
-[![Version](https://img.shields.io/badge/version-3.0.1-2F6BEA?style=for-the-badge)](#-download)
+[![Version](https://img.shields.io/badge/version-3.0.2-2F6BEA?style=for-the-badge)](#-download)
 [![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white)](#-download)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.1-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)](#-under-the-hood)
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack_Compose-Material_3-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white)](#-under-the-hood)
@@ -180,7 +180,7 @@ NoteCraft 3 is a **ground-up native rewrite** of the original React Native app.
 
 ## 🔄 Upgrading from v2
 
-v3 uses the same package name as v2.1.1 and, in this build, the same signing key, so Android treats it as an **update**:
+v3 uses the same package name as v2.1.1 and is signed so that Android treats it as an **update**:
 
 1. Install [`NoteCraft.apk`](https://github.com/sharmaram25/Note-Craft/releases/latest/download/NoteCraft.apk) over the old app.
 2. Open it. On first launch NoteCraft imports your old data:
@@ -259,7 +259,7 @@ app/src/main/java/com/notecraft/app
 ```bash
 git clone https://github.com/sharmaram25/Note-Craft.git
 cd Note-Craft
-./gradlew assembleRelease      # → app/build/outputs/apk/release/app-release.apk
+./gradlew assembleDebug        # → app/build/outputs/apk/debug/app-debug.apk
 ./gradlew testDebugUnitTest    # unit tests
 ```
 
@@ -268,7 +268,7 @@ cd Note-Craft
 
 <br/>
 
-To sign with your own key, create `keystore.properties` in the project root:
+Release builds are unsigned until you add your own key. Create `keystore.properties` in the project root, then run `./gradlew assembleRelease`:
 
 ```properties
 storeFile=path/to/your.jks
@@ -277,8 +277,9 @@ keyAlias=…
 keyPassword=…
 ```
 
-Without that file, the build falls back to `keystore/legacy-upgrade.keystore`. That's the public React Native template key that signed v2.x, and it's what makes the in-place upgrade work.
-**Don't publish to the Play Store with it.** Switch to your own key once your users are on v3; switching keys means the next update has to be a fresh install.
+Never commit that file or your key; both are in `.gitignore`.
+
+**Official builds** come from `./gradlew publishApk`. Versions up to 3.0.1 were signed with the public React Native template key. From 3.0.2, NoteCraft is signed with a private key and carries a [signing lineage](https://source.android.com/docs/security/features/apksigning/v3), so existing installs update in place and keep their data. On Android 9 and later, phones then accept updates signed with the private key only.
 
 </details>
 

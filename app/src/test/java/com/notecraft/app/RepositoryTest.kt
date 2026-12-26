@@ -1,6 +1,7 @@
 package com.notecraft.app
 
 import android.app.Application
+import android.database.sqlite.SQLiteDatabase
 import android.graphics.Bitmap
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -13,6 +14,8 @@ import com.notecraft.app.data.db.AttachmentEntity
 import com.notecraft.app.data.db.ReminderEntity
 import com.notecraft.app.data.db.Repeat
 import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -25,6 +28,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.time.LocalDateTime
+import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 
 /** Runs the real repository on an in-memory database, with alarms recorded instead of set. */
@@ -113,6 +119,52 @@ class RepositoryTest {
         assertNull(scheduler.alarms[id])
         repo.restore(listOf(note))
         assertNotNull(scheduler.alarms[id])
+    }
+
+    @Test fun editingKeepsTheMonthlyDayUntilTheDateChanges() = runBlocking {
+        val feb28 = LocalDateTime.of(2099, 2, 28, 9, 0)
+        fun ms(t: LocalDateTime) = t.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val id = db.reminders().insert(ReminderEntity(title = "Rent", dueAt = ms(feb28), repeat = Repeat.MONTHLY, anchorDay = 31))
+
+        repo.updateReminder(repo.getReminder(id)!!.copy(title = "Pay rent", dueAt = ms(feb28.withHour(18))))
+        assertEquals(31, repo.getReminder(id)!!.anchorDay)
+        repo.completeReminder(id)
+        assertEquals(ms(LocalDateTime.of(2099, 3, 31, 18, 0)), repo.getReminder(id)!!.dueAt)
+
+        repo.updateReminder(repo.getReminder(id)!!.copy(dueAt = ms(LocalDateTime.of(2099, 4, 30, 18, 0))))
+        repo.completeReminder(id)
+        assertEquals(ms(LocalDateTime.of(2099, 5, 30, 18, 0)), repo.getReminder(id)!!.dueAt)
+    }
+
+    /** Builds a version 1 database exactly as 3.0.1 left it, then opens it the way the app does. */
+    @Test fun updatingFromVersion1KeepsEverything() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val schema = JSONObject(File("schemas/${AppDatabase::class.java.name}/1.json").readText()).getJSONObject("database")
+        val file = context.getDatabasePath("notecraft-native.db").apply { parentFile!!.mkdirs() }
+        SQLiteDatabase.openOrCreateDatabase(file, null).use { old ->
+            fun each(a: JSONArray?, run: (Any) -> Unit) { if (a != null) for (i in 0 until a.length()) run(a.get(i)) }
+            each(schema.getJSONArray("entities")) { e ->
+                e as JSONObject
+                val table = e.getString("tableName")
+                old.execSQL(e.getString("createSql").replace("\${TABLE_NAME}", table))
+                each(e.optJSONArray("indices")) { old.execSQL((it as JSONObject).getString("createSql").replace("\${TABLE_NAME}", table)) }
+                each(e.optJSONArray("contentSyncTriggers")) { old.execSQL(it as String) }
+            }
+            each(schema.getJSONArray("setupQueries")) { old.execSQL(it as String) }
+            old.execSQL("INSERT INTO notes (id, kind, title, body, color, pinned, archived, locked, createdAt, updatedAt) VALUES (7, 0, 'Flat', 'landlord details', 0, 1, 0, 0, 1, 2)")
+            old.execSQL("INSERT INTO reminders (id, title, dueAt, repeat, noteId, done, createdAt) VALUES (3, 'Rent', 4102444800000, 4, 7, 0, 5)")
+            old.version = 1
+        }
+
+        val upgraded = AppDatabase.build(context)
+        try {
+            assertEquals(ReminderEntity(id = 3, title = "Rent", dueAt = 4102444800000, repeat = Repeat.MONTHLY, noteId = 7, createdAt = 5), upgraded.reminders().get(3))
+            assertEquals("Flat", upgraded.notes().get(7)!!.title)
+            val upgradedRepo = NoteRepository(upgraded, store, scheduler) { }
+            assertEquals(1, upgradedRepo.search("landlord").size)
+            upgradedRepo.createNote("New", "plumber number")
+            assertEquals("search index still follows new notes", 1, upgradedRepo.search("plumber").size)
+        } finally { upgraded.close() }
     }
 
     // ---- Notes ----------------------------------------------------------------------------

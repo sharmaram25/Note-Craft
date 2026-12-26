@@ -95,6 +95,11 @@ data class ReminderEntity(
     val done: Boolean = false,
     val doneAt: Long? = null,
     val createdAt: Long = System.currentTimeMillis(),
+    /**
+     * Day of the month a monthly or yearly repeat aims for, e.g. 31 while [dueAt] is on 28 February.
+     * 0 until it first moves on, meaning the day [dueAt] is on.
+     */
+    @ColumnInfo(defaultValue = "0") val anchorDay: Int = 0,
 )
 
 @Immutable

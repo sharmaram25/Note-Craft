@@ -4,6 +4,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import com.notecraft.app.data.NoteRepository
 import com.notecraft.app.data.db.ChecklistItemEntity
+import com.notecraft.app.data.db.ReminderEntity
 import com.notecraft.app.data.db.Repeat
 import com.notecraft.app.domain.NaturalDate
 import com.notecraft.app.domain.TextTools
@@ -156,6 +157,24 @@ class NaturalDateTest {
         val next = NoteRepository.nextOccurrence(ms(LocalDateTime.of(2026, 1, 31, 9, 0)), Repeat.MONTHLY, ms(LocalDateTime.of(2026, 3, 5, 9, 0)))
         assertEquals(LocalDateTime.of(2026, 3, 31, 9, 0), at(next))
     }
+
+    private fun series(first: LocalDateTime, repeat: Int, count: Int): List<LocalDateTime> {
+        val ms = first.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        return generateSequence(ReminderEntity(title = "Rent", dueAt = ms, repeat = repeat)) { NoteRepository.moveOn(it, after = it.dueAt) }
+            .take(count).map { at(it.dueAt) }.toList()
+    }
+
+    @Test fun monthlyOnThe31stReturnsToThe31st() {
+        val days = series(LocalDateTime.of(2026, 12, 31, 9, 0), Repeat.MONTHLY, 6)
+        assertEquals(listOf(31, 31, 28, 31, 30, 31), days.map { it.dayOfMonth })
+        assertEquals(LocalDateTime.of(2027, 5, 31, 9, 0), days.last())
+    }
+
+    @Test fun monthlyOnThe28thStaysOnThe28th() =
+        assertEquals(listOf(28, 28, 28), series(LocalDateTime.of(2027, 1, 28, 9, 0), Repeat.MONTHLY, 3).map { it.dayOfMonth })
+
+    @Test fun yearlyOnLeapDayReturnsToLeapDay() =
+        assertEquals(listOf(29, 28, 28, 28, 29), series(LocalDateTime.of(2028, 2, 29, 9, 0), Repeat.YEARLY, 5).map { it.dayOfMonth })
 
     @Test fun nextOccurrenceSkipsWeekend() {
         val zone = ZoneId.systemDefault()

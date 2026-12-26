@@ -118,6 +118,7 @@ class BackupManager(
                 db.reminders().insert(ReminderEntity(
                     title = o.optString("title"), dueAt = o.optLong("dueAt"), repeat = o.optInt("repeat"), noteId = nid,
                     done = o.optBoolean("done"), doneAt = if (o.isNull("doneAt")) null else o.optLong("doneAt"), createdAt = o.optLong("createdAt"),
+                    anchorDay = o.optInt("anchorDay"),
                 ))
                 nRem++
             }
@@ -198,6 +199,7 @@ class BackupManager(
     private fun ReminderEntity.toJson() = JSONObject().apply {
         put("id", id); put("title", title); put("dueAt", dueAt); put("repeat", repeat)
         put("noteId", noteId ?: JSONObject.NULL); put("done", done); put("doneAt", doneAt ?: JSONObject.NULL); put("createdAt", createdAt)
+        put("anchorDay", anchorDay)
     }
 
     private fun AttachmentEntity.toJson() = JSONObject().apply {

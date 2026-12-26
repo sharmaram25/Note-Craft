@@ -207,7 +207,12 @@ class NoteRepository(
     }
 
     suspend fun updateReminder(r: ReminderEntity) {
-        reminderMutex.withLock { save(r) }
+        reminderMutex.withLock {
+            // Editing the title or time of a "31st" reminder in February keeps the 31st; choosing a date replaces it.
+            val old = reminders.get(r.id)
+            val sameDay = old != null && old.repeat == r.repeat && localTime(old.dueAt).toLocalDate() == localTime(r.dueAt).toLocalDate()
+            save(r.copy(anchorDay = if (sameDay) old!!.anchorDay else 0))
+        }
         onChanged()
     }
 
@@ -230,7 +235,7 @@ class NoteRepository(
     /** Marks done; repeating reminders roll forward to their next occurrence instead. */
     suspend fun completeReminder(id: Long) = change(id) { r ->
         val now = System.currentTimeMillis()
-        if (r.repeat != Repeat.NONE) r.copy(dueAt = nextOccurrence(r.dueAt, r.repeat, maxOf(now, r.dueAt)))
+        if (r.repeat != Repeat.NONE) moveOn(r, after = maxOf(now, r.dueAt))
         else r.copy(done = true, doneAt = now)
     }
 
@@ -262,7 +267,7 @@ class NoteRepository(
     private suspend fun arm(r: ReminderEntity) {
         val now = System.currentTimeMillis()
         if (r.repeat == Repeat.NONE || r.dueAt > now) { scheduler.schedule(r); return }
-        val next = r.copy(dueAt = nextOccurrence(r.dueAt, r.repeat, now))
+        val next = moveOn(r, after = now)
         reminders.update(next)
         scheduler.schedule(next)
     }
@@ -346,20 +351,34 @@ class NoteRepository(
         const val MAX_REVISIONS = 30
         val MISSED_WINDOW_MS = TimeUnit.DAYS.toMillis(1)
 
-        fun nextOccurrence(from: Long, repeat: Int, after: Long): Long {
+        private fun localTime(ms: Long) = LocalDateTime.ofInstant(Instant.ofEpochMilli(ms), ZoneId.systemDefault())
+
+        /** The day a monthly or yearly repeat aims for. [anchorDay] only counts while it explains the current date. */
+        private fun targetDay(at: LocalDateTime, anchorDay: Int): Int =
+            if (at.dayOfMonth == minOf(anchorDay, at.toLocalDate().lengthOfMonth())) anchorDay else at.dayOfMonth
+
+        /** Moves a repeating reminder to its first occurrence after [after], remembering the day it aims for. */
+        fun moveOn(r: ReminderEntity, after: Long): ReminderEntity = r.copy(
+            dueAt = nextOccurrence(r.dueAt, r.repeat, after, r.anchorDay),
+            anchorDay = targetDay(localTime(r.dueAt), r.anchorDay),
+        )
+
+        fun nextOccurrence(from: Long, repeat: Int, after: Long, anchorDay: Int = 0): Long {
             val zone = ZoneId.systemDefault()
-            val start = LocalDateTime.ofInstant(Instant.ofEpochMilli(from), zone)
+            val start = localTime(from)
+            val day = targetDay(start, anchorDay)
+            fun LocalDateTime.onDay() = withDayOfMonth(minOf(day, toLocalDate().lengthOfMonth()))
             var dt = start
             var n = 0L
             do {
                 n++
-                // Count from the start each time: stepping month by month would turn the 31st into the 28th.
+                // Count from the start each time, and aim for the original day: short months must not shift the rest.
                 dt = when (repeat) {
                     Repeat.DAILY -> start.plusDays(n)
                     Repeat.WEEKDAYS -> NaturalDate.alignToRepeat(dt.plusDays(1), repeat)
                     Repeat.WEEKLY -> start.plusWeeks(n)
-                    Repeat.MONTHLY -> start.plusMonths(n)
-                    Repeat.YEARLY -> start.plusYears(n)
+                    Repeat.MONTHLY -> start.plusMonths(n).onDay()
+                    Repeat.YEARLY -> start.plusYears(n).onDay()
                     else -> return from
                 }
             } while (dt.atZone(zone).toInstant().toEpochMilli() <= after && n < 5000)

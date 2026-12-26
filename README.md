@@ -9,7 +9,7 @@
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.1-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)](#-under-the-hood)
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack_Compose-Material_3-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white)](#-under-the-hood)
 <br/>
-[![APK size](https://img.shields.io/badge/APK-3.4_MB-C77A12?style=for-the-badge)](#-why-v3)
+[![APK size](https://img.shields.io/badge/APK-3.5_MB-C77A12?style=for-the-badge)](#-why-v3)
 [![No Internet permission](https://img.shields.io/badge/Internet_permission-none-2E8B57?style=for-the-badge)](#-privacy-first)
 [![License: MIT](https://img.shields.io/badge/license-MIT-1C1B19?style=for-the-badge)](#-license)
 
@@ -22,16 +22,12 @@
 > **NoteCraft** is a notes app that feels like paper and works like software. You open it and start typing, and it saves as you go.
 > It's built natively for Android in Kotlin and Jetpack Compose, it's tiny, it works fully offline, and it doesn't ask for an account.
 
-<!--
-  📸 Screenshots: drop PNGs into docs/screenshots/ and uncomment this block.
-
 <div align="center">
-  <img src="docs/screenshots/home.png" width="24%" />
-  <img src="docs/screenshots/editor.png" width="24%" />
-  <img src="docs/screenshots/lists.png" width="24%" />
-  <img src="docs/screenshots/dark.png" width="24%" />
+  <img src="docs/screenshots/home.png" alt="Home screen with tag filters, a pinned note and a coloured note" width="24%" />
+  <img src="docs/screenshots/reading.png" alt="A note in reading mode with headings, highlights and checkboxes" width="24%" />
+  <img src="docs/screenshots/checklist.png" alt="A checklist with a progress bar and a Completed section" width="24%" />
+  <img src="docs/screenshots/dark.png" alt="The live Markdown editor in the dark theme" width="24%" />
 </div>
--->
 
 ## 📥 Download
 
@@ -39,7 +35,7 @@
 <tr>
 <td>
 
-**[⬇️ Download NoteCraft.apk](https://github.com/sharmaram25/Note-Craft/releases/latest/download/NoteCraft.apk)** (3.4 MB, works on any Android 8.0+ device)
+**[⬇️ Download NoteCraft.apk](https://github.com/sharmaram25/Note-Craft/releases/latest/download/NoteCraft.apk)** (3.5 MB, works on any Android 8.0+ device)
 
 Already using NoteCraft 2.x? Install v3 over it. Your notes, lists and reminders come with you automatically ([details](#-upgrading-from-v2)).
 
@@ -59,7 +55,7 @@ Already using NoteCraft 2.x? Install v3 over it. Your notes, lists and reminders
 - **Smart lists.** Enter continues a bullet, number or checkbox; Enter on an empty item ends the list.
 - **Reading mode** with tappable checkboxes and clickable links.
 - **Images** you can pinch to zoom.
-- **Version history.** Every editing session leaves a snapshot you can restore.
+- **Version history.** Every editing session leaves a snapshot you can restore, up to 30 per note.
 
 </td>
 <td width="50%" valign="top">
@@ -69,6 +65,8 @@ Already using NoteCraft 2.x? Install v3 over it. Your notes, lists and reminders
 - **Backlinks** show which notes point to the one you're reading.
 - **`#hashtags`** anywhere become filter chips on the home screen. Nested tags like `#work/q4` work too.
 - **Full-text search** with highlighted snippets, recent searches and tag browsing.
+- **Archive** notes you're done with. Deleted ones wait 30 days in the **Trash**.
+- **Insights** show your writing streak, word count and top tags.
 
 </td>
 </tr>
@@ -88,10 +86,11 @@ Already using NoteCraft 2.x? Install v3 over it. Your notes, lists and reminders
 
 ### ⏰ Reminders in plain words
 - Type it the way you'd say it. NoteCraft works out the date, time and repeat ([examples](#-type-it-like-youd-say-it)).
-- Repeat daily, on weekdays, weekly, monthly or yearly.
-- Notifications have **Done** and **Snooze** buttons. Snoozing a repeating reminder leaves the series on schedule.
+- Repeat daily, on weekdays, weekly, monthly or yearly. A monthly reminder on the 31st uses the last day of shorter months, then returns to the 31st.
+- Notifications have **Done** and **Snooze** buttons (10 minutes or 1 hour). Snoozing a repeating reminder leaves the series on schedule.
 - Attach reminders to notes and lists.
-- Exact alarms that survive reboots.
+- Exact alarms that survive reboots. If your phone was off when a reminder was due, it rings at the next start, up to a day late.
+- On Android 14 and later, turn on **Precise timing** in Settings. Without it, reminders can be a few minutes late.
 
 </td>
 </tr>
@@ -123,11 +122,12 @@ Already using NoteCraft 2.x? Install v3 over it. Your notes, lists and reminders
 
 | | |
 |---|---|
-| **No Internet permission** | NoteCraft *can't* send your data anywhere, and there's nothing to opt out of. |
+| **No Internet permission** | NoteCraft *can't* send your data anywhere itself, and there's nothing to opt out of. |
+| **Android's own backup** | If device backup is on in your phone's settings, Android can include NoteCraft's data in it, as it does for other apps. |
 | **App lock** | Fingerprint, face or device PIN, with a relock timer you choose. |
-| **Locked notes** | Locked notes are hidden from cards, search snippets and the widget. |
+| **Locked notes** | The text of a locked note is hidden on its card and in search, and the widget leaves the note out. Its title stays visible in the app. |
 | **Hide in recents** | Blocks screenshots and blanks the app switcher preview. |
-| **Your data, your files** | One-file `.zip` backup and restore, Markdown export, and `.md`/`.txt` import. Restoring adds to what you have and never overwrites it. |
+| **Your data, your files** | One-file `.zip` backup of your notes, lists, images and reminders, plus Markdown export and `.md`/`.txt` import. Restoring adds to what you have and never overwrites it. Backups and exports aren't encrypted and include locked notes, so keep them somewhere safe. |
 
 ### 💬 Type it like you'd say it
 
@@ -138,6 +138,7 @@ Already using NoteCraft 2.x? Install v3 over it. Your notes, lists and reminders
 | `Pay rent on 1 dec` | **Pay rent** · 1 Dec, 9:00 AM |
 | `Stretch in 20 min` | **Stretch** · 20 minutes from now |
 | `Water the plants every sunday 8am` | **Water the plants** · Sundays, 8:00 AM, weekly |
+| `Long run every weekend` | **Long run** · Saturdays, 10:00 AM, weekly |
 | `Take out the trash tonight` | **Take out the trash** · today, 8:00 PM |
 | `Meditate every morning at 7` | **Meditate** · 7:00 AM, repeats daily |
 
@@ -167,7 +168,7 @@ NoteCraft 3 is a **ground-up native rewrite** of the original React Native app.
 
 | | v2.1 · React Native | **v3.0 · Native** |
 |---|:---:|:---:|
-| APK size | 29 MB (arm64) · 86 MB (universal) | **3.4 MB universal** |
+| APK size | 29 MB (arm64) · 86 MB (universal) | **3.5 MB universal** |
 | Editor | WebView rich-text editor | **Native live-Markdown editor** |
 | Search | `LIKE` scan | **SQLite FTS4 full-text index** |
 | Dark mode | — | **Light · dark · AMOLED · Material You** |
@@ -226,7 +227,7 @@ flowchart LR
 | Preferences | DataStore | Async and type-safe |
 | Widget | Glance | A Compose-style home-screen widget |
 | Security | BiometricPrompt | Fingerprint, face or device credential |
-| Shrinking | R8 full mode + resource shrinking | The whole app fits in 3.4 MB |
+| Shrinking | R8 full mode + resource shrinking | The whole app fits in 3.5 MB |
 
 It deliberately skips WebViews, image-loading libraries and DI frameworks. The Markdown engine, natural-language date parser and image cache are all small and written for this app.
 
@@ -247,21 +248,25 @@ app/src/main/java/com/notecraft/app
 ├── domain/                NaturalDate parser, text tools (tags, previews, HTML→MD)
 ├── reminders/             Alarm scheduling, notifications, reboot handling
 ├── widget/ · tile/        Home-screen widget, Quick Settings tile
-└── ui/                    theme · home · editor · lists · reminders · search · settings
+└── ui/                    theme · common · home · editor · lists · reminders · search · settings
 ```
+
+Tests are in `app/src/test`. They cover the date parser, editor, Markdown and repository, and walk through the app's main screens.
 
 </details>
 
 ## 🛠 Build from source
 
-**Requirements:** JDK 17 and the Android SDK (platform 35).
+**Requirements:** JDK 17 and the Android SDK (platform 35). Set `ANDROID_HOME`, or put `sdk.dir` in `local.properties`, so Gradle can find the SDK. The wrapper downloads Gradle 9.7.1 the first time you run it.
 
 ```bash
 git clone https://github.com/sharmaram25/Note-Craft.git
 cd Note-Craft
 ./gradlew assembleDebug        # → app/build/outputs/apk/debug/app-debug.apk
-./gradlew testDebugUnitTest    # unit tests
+./gradlew testDebugUnitTest    # unit tests, plus screenshots in app/build/screenshots
 ```
+
+On Windows, use `.\gradlew` in place of `./gradlew`. The debug build has its own app ID, so it installs next to the released app and leaves your notes alone.
 
 <details>
 <summary><b>🔑 Release signing</b></summary>
@@ -285,7 +290,7 @@ Never commit that file or your key; both are in `.gitignore`.
 
 ## 📄 License
 
-MIT. Use it, learn from it, make it yours.
+[MIT](LICENSE). Use it, learn from it, make it yours.
 
 <br/>
 
